@@ -3208,6 +3208,7 @@ async def _merge_all_chunks(
                         "content": chunk["content"],
                         "file_path": chunk.get("file_path", "unknown_source"),
                         "chunk_id": chunk_id,
+                        "metadata": chunk.get("metadata", {}),
                     }
                 )
 
@@ -3222,6 +3223,7 @@ async def _merge_all_chunks(
                         "content": chunk["content"],
                         "file_path": chunk.get("file_path", "unknown_source"),
                         "chunk_id": chunk_id,
+                        "metadata": chunk.get("metadata", {}),
                     }
                 )
 
@@ -3236,6 +3238,7 @@ async def _merge_all_chunks(
                         "content": chunk["content"],
                         "file_path": chunk.get("file_path", "unknown_source"),
                         "chunk_id": chunk_id,
+                        "metadata": chunk.get("metadata", {}),
                     }
                 )
 

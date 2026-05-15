@@ -157,6 +157,14 @@ class QueryResponse(BaseModel):
         default=None,
         description="Reference list (Disabled when include_references=False, /query/data always includes references.)",
     )
+    chunks: Optional[List[Dict[str, Any]]] = Field(
+        default=None,
+        description=(
+            "Source chunks used to generate the response, including per-chunk metadata "
+            "(e.g., grade_level, board, subject, chapter, language for VitalVector "
+            "educational corpora). Populated when include_references=True."
+        ),
+    )
     token_usage: Optional[Dict[str, int]] = Field(
         default=None,
         description="Token usage statistics for the query (prompt_tokens, completion_tokens, total_tokens)",
@@ -400,9 +408,10 @@ def create_query_routes(
             # Unified approach: always use aquery_llm for both cases
             result = await rag.aquery_llm(request.query, param=param)
 
-            # Extract LLM response and references from unified result
+            # Extract LLM response, references, and chunks from unified result
             llm_response = result.get("llm_response", {})
             references = result.get("data", {}).get("references", [])
+            chunks = result.get("data", {}).get("chunks", [])
 
             # Get the non-streaming response content
             response_content = llm_response.get("content", "")
@@ -414,16 +423,23 @@ def create_query_routes(
             if token_tracker:
                 token_usage = token_tracker.get_usage()
 
-            # Return response with or without references based on request
+            # Return response with or without references based on request.
+            # Chunks (with per-chunk metadata) are surfaced alongside references so
+            # downstream consumers (e.g., wrapper-API grade-boundary verifier) can
+            # validate per-result educational metadata without a second round-trip.
             if request.include_references:
                 return QueryResponse(
                     response=response_content,
                     references=references,
+                    chunks=chunks,
                     token_usage=token_usage,
                 )
             else:
                 return QueryResponse(
-                    response=response_content, references=None, token_usage=token_usage
+                    response=response_content,
+                    references=None,
+                    chunks=None,
+                    token_usage=token_usage,
                 )
         except Exception as e:
             trace_exception(e)
