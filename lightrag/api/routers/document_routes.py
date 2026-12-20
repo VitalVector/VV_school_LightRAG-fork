@@ -32,9 +32,37 @@ from ..config import global_args
 
 # VV fork: pypdf >= 7 caps content-stream parsing work at 2M per stream (a DoS
 # guard). Scanned-image textbook chapters exceed it (NCERT jesc104 needs ~4-8M),
-# so raise it for uploads from authenticated users; override via env if needed.
-PDF_STREAM_PARSING_WORK_MAX = int(
-    os.getenv("PDF_STREAM_PARSING_WORK_MAX", "32000000")
+# so this relaxes the guard for every PDF extracted by the API; override via env.
+# Bad values fall back to the default instead of failing at import (the module
+# import would otherwise take the whole API down), and are clamped to a range.
+_PDF_WORK_DEFAULT = 32_000_000
+_PDF_WORK_MIN = 2_000_000  # pypdf's own default; never go below it
+_PDF_WORK_MAX = 256_000_000
+
+
+def _parse_pdf_work_max(raw: str | None) -> int:
+    try:
+        value = int(raw) if raw and raw.strip() else _PDF_WORK_DEFAULT
+    except ValueError:
+        logger.warning(
+            f"Invalid PDF_STREAM_PARSING_WORK_MAX={raw!r}; using {_PDF_WORK_DEFAULT}"
+        )
+        value = _PDF_WORK_DEFAULT
+    return min(max(value, _PDF_WORK_MIN), _PDF_WORK_MAX)
+
+
+PDF_STREAM_PARSING_WORK_MAX = _parse_pdf_work_max(
+    os.getenv("PDF_STREAM_PARSING_WORK_MAX")
+)
+
+# Each upload runs its own background task. Parsing used to block the event loop,
+# which serialised uploads by accident; keep them one-at-a-time now that parsing
+# runs in a thread, so concurrent uploads don't multiply CPU and memory use.
+_PDF_PARSE_SEMAPHORE = asyncio.Semaphore(1)
+
+_PDF_BUDGET_HINT = (
+    " (pypdf parsing budget exceeded; raise PDF_STREAM_PARSING_WORK_MAX, "
+    f"currently {PDF_STREAM_PARSING_WORK_MAX})"
 )
 
 
@@ -51,6 +79,22 @@ def _extract_pdf_text(file: bytes) -> str:
         for page in reader.pages:
             content += page.extract_text() + "\n"
     return content
+
+
+async def _extract_pdf_text_async(file: bytes) -> str:
+    """Extract PDF text off the event loop, one PDF at a time.
+
+    Large chapters take 20-30s of CPU to parse; running that inline blocked
+    every API request, queries included. Budget overruns get a hint naming
+    the env var, since the generic error otherwise looks like a corrupt PDF.
+    """
+    async with _PDF_PARSE_SEMAPHORE:
+        try:
+            return await asyncio.to_thread(_extract_pdf_text, file)
+        except Exception as e:
+            if "maximum number of tokens per stream" in str(e):
+                raise ValueError(f"{e}{_PDF_BUDGET_HINT}") from e
+            raise
 
 
 # Function to format datetime to ISO format string with timezone information
@@ -1079,8 +1123,7 @@ async def pipeline_enqueue_file(
                             # VV fork: use maintained pypdf (declared in [api] extras).
                             # PyPDF2 3.0.1 raises "Invalid Elementary Object" on
                             # inline images (BI/ID/EI) in NCERT textbook PDFs.
-                            # Off the event loop: large chapters take ~20s to parse.
-                            content += await asyncio.to_thread(_extract_pdf_text, file)
+                            content += await _extract_pdf_text_async(file)
                     except Exception as e:
                         error_files = [
                             {
