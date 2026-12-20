@@ -89,7 +89,7 @@ api = [
     # Document processing dependencies (required for API document upload functionality)
     "openpyxl>=3.0.0,<4.0.0",      # XLSX processing
     "pycryptodome>=3.0.0,<4.0.0",  # PDF encryption support
-    "pypdf>=6.1.0",                 # PDF processing
+    "pypdf>=7.4.2,<8",              # PDF processing (VV fork: apply_configuration API)
     "python-docx>=0.8.11,<2.0.0",  # DOCX processing
     "python-pptx>=0.6.21,<2.0.0",  # PPTX processing
 ]

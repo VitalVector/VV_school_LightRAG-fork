@@ -3,6 +3,7 @@ This module contains all document-related routes for the LightRAG API.
 """
 
 import asyncio
+import os
 from lightrag.utils import logger, get_pinyin_sort_key
 import aiofiles
 import shutil
@@ -28,6 +29,28 @@ from lightrag.base import DeletionResult, DocProcessingStatus, DocStatus
 from lightrag.utils import generate_track_id
 from lightrag.api.utils_api import get_combined_auth_dependency
 from ..config import global_args
+
+# VV fork: pypdf >= 7 caps content-stream parsing work at 2M per stream (a DoS
+# guard). Scanned-image textbook chapters exceed it (NCERT jesc104 needs ~4-8M),
+# so raise it for uploads from authenticated users; override via env if needed.
+PDF_STREAM_PARSING_WORK_MAX = int(
+    os.getenv("PDF_STREAM_PARSING_WORK_MAX", "32000000")
+)
+
+
+def _extract_pdf_text(file: bytes) -> str:
+    """Extract text from PDF bytes with pypdf (CPU-bound; run in a thread)."""
+    import pypdf
+    from io import BytesIO
+
+    content = ""
+    with pypdf.apply_configuration(
+        stream_parsing_work_maximum_count=PDF_STREAM_PARSING_WORK_MAX
+    ):
+        reader = pypdf.PdfReader(BytesIO(file))
+        for page in reader.pages:
+            content += page.extract_text() + "\n"
+    return content
 
 
 # Function to format datetime to ISO format string with timezone information
@@ -1056,13 +1079,8 @@ async def pipeline_enqueue_file(
                             # VV fork: use maintained pypdf (declared in [api] extras).
                             # PyPDF2 3.0.1 raises "Invalid Elementary Object" on
                             # inline images (BI/ID/EI) in NCERT textbook PDFs.
-                            from pypdf import PdfReader
-                            from io import BytesIO
-
-                            pdf_file = BytesIO(file)
-                            reader = PdfReader(pdf_file)
-                            for page in reader.pages:
-                                content += page.extract_text() + "\n"
+                            # Off the event loop: large chapters take ~20s to parse.
+                            content += await asyncio.to_thread(_extract_pdf_text, file)
                     except Exception as e:
                         error_files = [
                             {
