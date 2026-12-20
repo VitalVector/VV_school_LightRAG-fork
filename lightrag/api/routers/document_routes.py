@@ -1053,9 +1053,10 @@ async def pipeline_enqueue_file(
                             result = converter.convert(file_path)
                             content = result.document.export_to_markdown()
                         else:
-                            if not pm.is_installed("pypdf2"):  # type: ignore
-                                pm.install("pypdf2")
-                            from PyPDF2 import PdfReader  # type: ignore
+                            # VV fork: use maintained pypdf (declared in [api] extras).
+                            # PyPDF2 3.0.1 raises "Invalid Elementary Object" on
+                            # inline images (BI/ID/EI) in NCERT textbook PDFs.
+                            from pypdf import PdfReader
                             from io import BytesIO
 
                             pdf_file = BytesIO(file)
